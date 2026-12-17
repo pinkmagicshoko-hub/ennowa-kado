@@ -47,6 +47,12 @@ var GAS_URL = 'https://script.google.com/macros/s/AKfycbxJOd3Ieqldwe61H9WLRPq64L
   .dur{font-size:13px;font-weight:700;color:var(--accent-dark);background:var(--accent-weak);border-radius:999px;padding:2px 10px}
   .dur.bad{color:var(--danger);background:#f7e6e4}
   .time-wrap{display:flex;gap:6px}
+  .time-box{position:relative;flex:1;min-width:0}
+  .time-box input.tm{padding-right:34px}
+  .time-box input.tm.bad{border-color:var(--danger);background:#fdf3f2}
+  .time-box svg{position:absolute;right:9px;top:50%;width:18px;height:18px;margin-top:-9px;pointer-events:none;stroke:var(--sub)}
+  .time-box input.pick{position:absolute;right:0;top:0;width:36px;height:100%;padding:0;margin:0;border:0;opacity:0;cursor:pointer}
+  .time-hint{font-size:12px;color:var(--sub);margin:6px 0 0}
   .now{flex:none;border:1px solid var(--line);background:#fff;border-radius:10px;padding:0 10px;font:inherit;font-size:13px;color:var(--sub);cursor:pointer}
   .now:hover{border-color:var(--accent);color:var(--accent)}
   .del{border:none;background:none;color:var(--sub);font-size:13px;cursor:pointer;text-decoration:underline}
@@ -180,6 +186,20 @@ function nameVal(){ return $('name').value.replace(/[\s　]+/g, ''); }
 function pad(n){ return (n<10?'0':'') + n; }
 function todayStr(){ var d=new Date(); return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate()); }
 function nowTime(){ var d=new Date(); return pad(d.getHours())+':'+pad(d.getMinutes()); }
+/* 手打ちの時刻を HH:MM にそろえる（930 / 9:30 / 9時半 / 全角 もOK）。読み取れなければ '' */
+function parseTime(v){
+  var t = String(v || '').normalize('NFKC').replace(/\s/g, '').replace(/時半$/, ':30').replace(/時$/, ':00').replace(/[時.;]/, ':').replace(/分$/, '');
+  var m = t.match(/^(\d{1,2}):(\d{1,2})$/) || t.match(/^(\d{1,2})(\d{2})$/) || t.match(/^(\d{1,2})$/);
+  if (!m) return '';
+  var h = +m[1], mi = +(m[2] || 0);
+  if (h === 24 && mi === 0) h = 0;
+  return (h > 23 || mi > 59) ? '' : pad(h) + ':' + pad(mi);
+}
+function timeBox(cls, label){
+  return '<div class="time-box"><input type="text" class="tm ' + cls + '" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="--:--" aria-label="' + label + '時刻">' +
+    '<svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>' +
+    '<input type="time" class="pick" tabindex="-1" aria-label="' + label + '時刻を時計から選ぶ"></div>';
+}
 function toMin(t){ var p=t.split(':'); return +p[0]*60 + +p[1]; }
 function diff(s,e){ if(!s||!e) return null; var d=toMin(e)-toMin(s); if(d<0) d+=1440; return d; }
 function fmt(min){ var h=Math.floor(min/60), m=min%60; if(!h) return m+'分'; if(!m) return h+'時間'; return h+'時間'+m+'分'; }
@@ -192,9 +212,10 @@ function addBlock(data){
   el.innerHTML =
     '<div class="block-head"><span class="no"></span><span><span class="dur">--</span> <button type="button" class="del">削除</button></span></div>' +
     '<div class="row2">' +
-      '<div><label class="t">開始</label><div class="time-wrap"><input type="time" class="start"><button type="button" class="now" data-for="start">今</button></div></div>' +
-      '<div><label class="t">終了</label><div class="time-wrap"><input type="time" class="end"><button type="button" class="now" data-for="end">今</button></div></div>' +
+      '<div><label class="t">開始</label><div class="time-wrap">' + timeBox('start', '開始') + '<button type="button" class="now" data-for="start">今</button></div></div>' +
+      '<div><label class="t">終了</label><div class="time-wrap">' + timeBox('end', '終了') + '<button type="button" class="now" data-for="end">今</button></div></div>' +
     '</div>' +
+    '<p class="time-hint">時計マークで選択／数字で入力（例：930）</p>' +
     '<div style="margin-top:10px"><label class="t">業務カテゴリ</label><select class="cat"><option value="">選択してください</option>' +
       CATEGORIES.map(function(c){ return '<option>'+esc(c)+'</option>'; }).join('') + '</select></div>' +
     '<div style="margin-top:10px"><label class="t">内容</label><textarea class="task" placeholder="例）第3回セミナーのアーカイブをDriveに格納、受講生へ案内"></textarea></div>';
@@ -203,10 +224,20 @@ function addBlock(data){
   el.querySelector('.start').value = data.start || '';
   el.querySelector('.end').value = data.end || '';
   el.querySelector('.task').value = data.task || '';
+  el.querySelectorAll('.time-box').forEach(function(box){
+    var tm = box.querySelector('.tm'), pick = box.querySelector('.pick');
+    function tidy(){ var v = parseTime(tm.value); if (v) tm.value = v; tm.classList.toggle('bad', !!tm.value.trim() && !v); render(); }
+    tm.addEventListener('input', function(){ tm.classList.remove('bad'); });
+    tm.addEventListener('change', tidy);
+    tm.addEventListener('focus', function(){ tm.select(); });
+    tm.addEventListener('keydown', function(e){ if (e.key === 'Enter' && !e.isComposing) tm.blur(); });
+    pick.addEventListener('click', function(){ pick.value = parseTime(tm.value); try{ pick.showPicker(); }catch(e){} });
+    pick.addEventListener('input', function(){ if (pick.value){ tm.value = pick.value; tidy(); } });
+  });
   el.addEventListener('input', render);
   el.querySelector('.del').addEventListener('click', function(){ el.remove(); if(!$('blocks').children.length) addBlock(); render(); });
   el.querySelectorAll('.now').forEach(function(b){
-    b.addEventListener('click', function(){ el.querySelector('.'+b.dataset.for).value = nowTime(); render(); });
+    b.addEventListener('click', function(){ el.querySelector('.'+b.dataset.for).value = nowTime(); el.querySelector('.'+b.dataset.for).classList.remove('bad'); render(); });
   });
   $('blocks').appendChild(el);
   render();
@@ -215,10 +246,11 @@ function addBlock(data){
 function calcBlocks(){
   var list = [], total = 0, valid = true;
   [].forEach.call($('blocks').children, function(el){
-    var s = el.querySelector('.start').value, e = el.querySelector('.end').value, t = el.querySelector('.task').value.trim();
+    var rs = el.querySelector('.start').value.trim(), re = el.querySelector('.end').value.trim();
+    var s = parseTime(rs), e = parseTime(re), t = el.querySelector('.task').value.trim();
     var cat = el.querySelector('.cat').value;
     var m = diff(s,e);
-    list.push({start:s, end:e, category:cat, task:t, minutes:m});
+    list.push({start:s, end:e, category:cat, task:t, minutes:m, badTime:!!((rs && !s) || (re && !e))});
     if (m && m > 0) total += m; else valid = false;
     if (!t || !cat) valid = false;
   });
@@ -228,7 +260,7 @@ function calcBlocks(){
 /* ---- 書きかけの自動保存（閉じても次に開くと残る） ---- */
 function saveDraft(c){
   if (restoring) return;
-  var has = c.list.some(function(b){ return b.start || b.end || b.category || b.task; });
+  var has = c.list.some(function(b){ return b.start || b.end || b.badTime || b.category || b.task; });
   if (!has){ lsDel(LS_DRAFT); $('saved').textContent = ''; return; }
   var raw = [].map.call($('blocks').children, function(el){
     return {start:el.querySelector('.start').value, end:el.querySelector('.end').value,
@@ -265,7 +297,8 @@ function render(){
     el.querySelector('.no').textContent = '作業 ' + (i+1);
     el.querySelector('.del').style.visibility = blocks.length > 1 ? 'visible' : 'hidden';
     var b = c.list[i], dur = el.querySelector('.dur');
-    if (b.minutes === null){ dur.textContent='--'; dur.classList.remove('bad'); }
+    if (b.badTime){ dur.textContent='時刻を確認'; dur.classList.add('bad'); }
+    else if (b.minutes === null){ dur.textContent='--'; dur.classList.remove('bad'); }
     else if (b.minutes <= 0){ dur.textContent='時刻を確認'; dur.classList.add('bad'); }
     else { dur.textContent = fmt(b.minutes); dur.classList.remove('bad'); }
   });
@@ -334,7 +367,7 @@ $('name').addEventListener('change', function(){ lsSet(LS_NAME, $('name').value)
 $('date').addEventListener('change', loadMonth);
 $('add').addEventListener('click', function(){
   var last = $('blocks').lastElementChild;
-  addBlock({start: last ? last.querySelector('.end').value : ''});
+  addBlock({start: last ? parseTime(last.querySelector('.end').value) : ''});
 });
 
 function fillMembers(members){
